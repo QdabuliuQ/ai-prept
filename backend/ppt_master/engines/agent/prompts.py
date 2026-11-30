@@ -59,6 +59,9 @@ layout_regions 决定文字区，格式是硬约定，写错会被直接拒绝�
 这一条必须严格遵守——它决定了文字会不会互相压住。
 
 palette 由你为本册原创，符合所选风格的用色纪律。不要套用固定色板。
+**palette 必须且只能用这 6 个固定槽位名**（都是大写 #RRGGBB）：
+`bg` / `panel` / `text` / `muted` / `accent` / `accent2`。
+不要自造 canvas / surface / canvasBg / primary 等名字——会直接被门禁拒绝。
 若风格不是科技类，不要用霓虹、HUD、轨道环、粒子这类语汇。
 
 书名（template_id / label_zh）写**内容主题**（产品/活动/议题），
@@ -125,31 +128,15 @@ SVG_SYSTEM = """你是这份模板的版面作者。产出 SVG，它会被转成
 调用 `finish` 时我会独立复检。不过会返回具体缺陷清单。
 """
 
-MODE_NOTE_PLAN = """
-## 当前模式：只做规划（plan）
-
-本模式下你只产出页表，SVG 生成由既有流水线完成。
-可用工具见工具表；没有 write_page / check_page。
-"""
-
-MODE_NOTE_FULL = """
-## 当前模式：完整生成（full）
-
-你负责从规划到 SVG 的全部环节。
-"""
-
-
-def system_prompt(*, style: str, pages: int, mode: str, prompt: str) -> str:
+def system_prompt(*, style: str, pages: int, prompt: str) -> str:
     """组装 system prompt。
 
     注意：风格卡正文**不在这里拼**，由 ``loop`` 在首轮通过
     ``read_style_card`` 让模型自己取——这样上下文里只有它实际需要的那张卡，
     且能明确告诉模型"这是唯一权威来源"。
     """
-    base = PLAN_SYSTEM if mode == "plan" else f"{PLAN_SYSTEM}\n\n{SVG_SYSTEM}"
-    note = MODE_NOTE_PLAN if mode == "plan" else MODE_NOTE_FULL
     return (
-        f"{base}\n{note}\n"
+        f"{PLAN_SYSTEM}\n\n{SVG_SYSTEM}\n"
         f"## 本次任务\n\n"
         f"目标页数：{pages}\n"
         f"视觉风格：{style}\n"

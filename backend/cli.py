@@ -128,22 +128,14 @@ def build_parser() -> argparse.ArgumentParser:
         default="pipeline",
         help=(
             "生成引擎：pipeline=现有硬编排流水线（默认，行为不变）；"
-            "agent=Agent Loop（只接管规划，SVG/样式/导出仍走 PPT Master）"
-        ),
-    )
-    pm.add_argument(
-        "--agent-full",
-        action="store_true",
-        help=(
-            "配合 --engine agent：开启完整生成（规划 + 逐页 SVG），"
-            "默认只接管规划阶段"
+            "agent=Agent Loop（全权负责规划 + 逐页 SVG，页数可在 3..12 浮动）"
         ),
     )
     pm.add_argument(
         "--agent-max-steps",
         type=int,
-        default=40,
-        help="配合 --engine agent：单包最大步数，默认 40",
+        default=60,
+        help="配合 --engine agent：单包最大步数，默认 60",
     )
     pm.add_argument(
         "--package-only",
@@ -535,7 +527,7 @@ def _run_via_engine(
     """通过统一引擎接口跑生成，返回旧格式的行列表。
 
     ``--engine pipeline`` 走同样路径但行为与历史一致（薄包装）；
-    ``--engine agent`` 默认只接管规划，``--agent-full`` 才接管 SVG。
+    ``--engine agent`` 全权负责规划 + 逐页 SVG。
     """
     from ppt_master.engines import (
         Budget,
@@ -546,8 +538,7 @@ def _run_via_engine(
     )
     from ppt_master.engines.skill_bridge import LocalSkillBridge
 
-    full = bool(getattr(args, "agent_full", False))
-    max_steps = max(4, int(getattr(args, "agent_max_steps", 40) or 40))
+    max_steps = max(4, int(getattr(args, "agent_max_steps", 60) or 60))
     bridge = LocalSkillBridge(log=log)
     ctx = RunContext(log=log, bridge=bridge, mock=mock)
 
@@ -570,8 +561,6 @@ def _run_via_engine(
             strip_unsupported=bool(getattr(args, "strip_unsupported", True)),
             slide_concurrency=max(1, int(getattr(args, "slide_concurrency", 3) or 3)),
             quality_gate=str(getattr(args, "quality_gate", None) or "soft"),
-            # agent 默认只接管规划；--agent-full 才放开 SVG 与页数浮动
-            allow_page_reshuffle=full,
             package_only=bool(getattr(args, "package_only", False)),
             budget=Budget(max_steps=max_steps),
         )

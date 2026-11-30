@@ -15,7 +15,7 @@ from ppt_master.engines.agent.workspace import Workspace, WorkspaceError, _safe_
 
 @pytest.fixture()
 def ws(tmp_path: Path) -> Workspace:
-    return Workspace.create(tmp_path / "run", style="dark-tech", pages=3, mode="plan")
+    return Workspace.create(tmp_path / "run", style="dark-tech", pages=3)
 
 
 SAMPLE_PLAN = {

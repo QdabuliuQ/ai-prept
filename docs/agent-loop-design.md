@@ -4,9 +4,9 @@
 |----|------|
 | 产品 | AI Prept 模板制作（PPT Master 线） |
 | 功能名 | Agent 生成引擎（Agent Loop + 领域 Harness） |
-| 文档版本 | v0.1 |
-| 日期 | 2026-11-23 |
-| 状态 | 设计阶段，未实现 |
+| 文档版本 | v0.2 |
+| 日期 | 2026-11-30 |
+| 状态 | 已实现；Agent 引擎固定为 full 模式（规划 + 逐页 SVG），plan 中间档已移除 |
 | 对应旧实现 | `backend/ppt_master/pipeline.py` `run_one_package` |
 | 前置依赖 | `ppt-master/skills/ppt-master/`（外部 Skill，不在版本控制） |
 
@@ -82,7 +82,7 @@ def write_page(args):
 
 这五条全部属于 Harness。
 
-对应到落地阶段：**S0 完全没有 Loop，是纯 Harness**（引擎接口 + 度量 + 报表）；S1 才开始动 Loop。这本身就说明重心。
+对应到落地阶段：**S0 完全没有 Loop，是纯 Harness**（引擎接口 + 度量 + 报表）；随后才开始动 Loop。这本身就说明重心。（历史设计里"从 S1 引入 Loop"的档位划分已取消，见 §13。）
 
 | 组件 | 归属 |
 |---|---|
@@ -612,22 +612,24 @@ def snapshot(self, step):
 ### 12.3 预注册判据（防事后找理由）
 
 - agent 赢 = **hard 子集** L1 通过率高 ≥15pp，或 L2 高 ≥1.0，**且**成本增幅 ≤2×
-- 成本 >3× 而质量提升不显著 → 只保留混合式，不做全自主
+- 成本 >3× 而质量提升不显著 → 回退到 `pipeline` 引擎（运行时不再有"混合式"档位，见 §13）
 
 **别只看平均分。** 预期结构是：agent 在 easy 打平、hard 明显赢、成本输。benchmark 要能测出这个结构，而不是被平均值糊掉。
 
 ---
 
-## 13. 分阶段落地
+## 13. 落地状态
 
-| 阶段 | 内容 | 变量隔离 | 停手判据 |
-|---|---|---|---|
-| **S0** | 抽 Engine 接口 + 旧引擎包装 + 任务集/指标/报表骨架 | 零行为变化，纯基建 | — |
-| **S1** | **混合式**：agent 只接管 Plan，SVG 仍走管线 | 只测"规划是否变强" | Plan 阶段 L1/L2 无提升 → 规划已够好，停 |
-| **S2** | **逐页 authoring loop**：写页 → check → 自选修法 | 只测"修复策略是否变强" | 成本超 2× 而 gate 提升 <10pp → 停 |
-| **S3** | **全自主**：页数/结构/风格卡/重排版全放开 | 全部变量 | 前两阶段都赢才做 |
+S0/S2/S3 已完成并合并。**中间的 S1（"只做规划"混合模式）已移除**——它只是 A/B 实验期的临时开关：agent 引擎现在固定为 full，规划与逐页 SVG 全权负责，页数可在 3..12 内浮动。不再有 `--agent-full` 或 `agentFull` 字段。
 
-**强烈建议从 S1 开始，不要直接做 S3。** S1 最便宜、变量最干净，且能直接回答核心问题："模型更强了，规划还需要 hand-holding 吗？" 若 S1 打平，则 S2/S3 的收益空间主要在修复侧，设计重点完全不同。
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| **S0** | 抽 Engine 接口 + 旧引擎包装 + 任务集/指标/报表骨架 | ✅ 完成（零行为变化） |
+| **S1** | ~~混合式：agent 只接管 Plan，SVG 仍走管线~~ | ❌ 已移除 |
+| **S2** | **逐页 authoring loop**：写页 → check → 自选修法 | ✅ 完成 |
+| **S3** | **全自主**：页数/结构/风格卡/重排版全放开 | ✅ 完成（风格卡造新仍默认关） |
+
+论文式的分阶段对比价值仍保留在 §12 的 benchmark 设计中，但运行时不再提供模式开关——对比对象是 `pipeline` 与 `agent` 两个引擎，而非 agent 内部的两个档位。
 
 ### 13.1 Engine 接口
 
@@ -685,8 +687,8 @@ backend/ppt_master/engines/
 |---|---|
 | `pipeline.py` | `run_one_package` / `run_ppt_master_pipeline` 增加 `preset_plan` 注入点；仍走 `_validate_plan` |
 | `llm.py` | 新增 `chat_tools` 双模（原生 tools + 伪协议）、`tool_result_messages` |
-| `cli.py` | `--engine {pipeline,agent}` / `--agent-full` / `--agent-max-steps` |
-| `admin/jobs.py` | job 字段 `engine`/`agentFull`/`agentMaxSteps`；`[agent-*]` 进度解析 |
+| `cli.py` | `--engine {pipeline,agent}` / `--agent-max-steps`（默认 60） |
+| `admin/jobs.py` | job 字段 `engine`/`agentMaxSteps`；`[agent-*]` 进度解析 |
 
 测试（2066 行，93 个新增用例，全部通过）：
 
@@ -696,7 +698,7 @@ backend/ppt_master/engines/
 | `test_agent_workspace.py` | 快照/回滚/停滞检测/trace |
 | `test_agent_style_guard.py` | 四道闸门的判定与误杀防护 |
 | `test_agent_acceptance.py` | 独立裁决、不接受 soft-pass |
-| `test_agent_tools.py` | 门禁拒绝且不落盘、模式隔离 |
+| `test_agent_tools.py` | 门禁拒绝且不落盘、工具集完整性 |
 | `test_agent_loop.py` | 预算/停滞/降级/finish 强制复检 |
 | `test_llm_tools.py` | 伪协议容错、降级边界 |
 | `test_preset_plan.py` | **注入点端到端**（stub skill 真跑流水线） |
@@ -707,14 +709,11 @@ backend/ppt_master/engines/
 # 旧行为，完全不变
 ai-prept-backend ppt-master --pages 7 --style dark-tech "主题"
 
-# S1：agent 只接管规划，SVG/样式/导出仍走 PPT Master 流水线
+# Agent Loop：规划 + 逐页 SVG 全权负责（页数可在 3..12 浮动）
 ai-prept-backend ppt-master --engine agent --pages 7 --style dark-tech "主题"
-
-# S2/S3：agent 接管规划 + 逐页 SVG（页数可自由增减）
-ai-prept-backend ppt-master --engine agent --agent-full --pages 7 "主题"
 ```
 
-Admin 侧：`start_generate_job` 接受 `engine` / `agentFull` / `agentMaxSteps`，
+Admin 侧：`start_generate_job` 接受 `engine` / `agentMaxSteps`，
 job 对象与日志已带引擎信息，前端进度条可复用既有解析。
 
 ### 13.4 已知边界
@@ -759,7 +758,7 @@ visual_styles_dir() = skill_dir() / "references" / "visual-styles"
 2. **prompt 限制可以大幅削减（27 → 6~8）**，因为错误信息终于能回流；但**工具门禁一条不减，最终验收反而更严**。
 3. **真正被替换的只有 5 个决策**：页数、结构、region 划分、修复策略、风格选择。
 4. **必须新增四道样式闸门**，否则会得到"质检全绿但风格平庸"的产出。
-5. **先做 S0 + S1**，用 hard 子集验证，不赢就停。
+5. 运行时只保留 `pipeline` 与 `agent` 两个引擎；用 hard 子集验证，agent 不赢就回退 `pipeline`（历史建议的 S1 混合档已移除，见 §13）。
 
 ---
 

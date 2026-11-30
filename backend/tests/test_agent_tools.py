@@ -28,7 +28,7 @@ class FakeBridge(SkillBridge):
     def ready(self) -> None:
         return None
 
-    def init_project(self, name: str) -> Path:  # pragma: no cover - plan 模式不用
+    def init_project(self, name: str) -> Path:  # pragma: no cover - 工具单测不用
         raise NotImplementedError
 
     def catalog(self) -> list[dict]:
@@ -53,7 +53,7 @@ class FakeBridge(SkillBridge):
 
 @pytest.fixture()
 def ws(tmp_path: Path) -> Workspace:
-    return Workspace.create(tmp_path / "run", style="dark-tech", pages=3, mode="plan")
+    return Workspace.create(tmp_path / "run", style="dark-tech", pages=3)
 
 
 @pytest.fixture()
@@ -134,7 +134,7 @@ GOOD_PLAN = {
 
 
 def test_list_styles_returns_catalog(ws, bridge) -> None:
-    tools = build_tools(ws, bridge=bridge, prompt="p", mode="plan")
+    tools = build_tools(ws, bridge=bridge, prompt="p")
     result = tools["list_styles"].handler({})
     assert result["ok"] is True
     assert result["count"] == 2
@@ -142,20 +142,20 @@ def test_list_styles_returns_catalog(ws, bridge) -> None:
 
 
 def test_read_style_card_returns_body(ws, bridge) -> None:
-    tools = build_tools(ws, bridge=bridge, prompt="p", mode="plan")
+    tools = build_tools(ws, bridge=bridge, prompt="p")
     result = tools["read_style_card"].handler({"style": "dark-tech"})
     assert result["ok"] is True
     assert "暗色科技" in result["card"]
 
 
 def test_read_style_card_rejects_unknown(ws, bridge) -> None:
-    tools = build_tools(ws, bridge=bridge, prompt="p", mode="plan")
+    tools = build_tools(ws, bridge=bridge, prompt="p")
     result = tools["read_style_card"].handler({"style": "nope"})
     assert result["ok"] is False
 
 
 def test_read_style_card_requires_style(ws, bridge) -> None:
-    tools = build_tools(ws, bridge=bridge, prompt="p", mode="plan")
+    tools = build_tools(ws, bridge=bridge, prompt="p")
     assert tools["read_style_card"].handler({})["ok"] is False
 
 
@@ -165,7 +165,7 @@ def test_read_style_card_requires_style(ws, bridge) -> None:
 
 
 def test_write_plan_accepts_good_plan(ws, bridge) -> None:
-    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会", mode="plan")
+    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会")
     result = tools["write_plan"].handler({"plan": GOOD_PLAN})
     assert result["ok"] is True, result
     assert result["slides"] == 3
@@ -173,7 +173,7 @@ def test_write_plan_accepts_good_plan(ws, bridge) -> None:
 
 
 def test_write_plan_rejects_wrong_page_count(ws, bridge) -> None:
-    tools = build_tools(ws, bridge=bridge, prompt="p", mode="plan")
+    tools = build_tools(ws, bridge=bridge, prompt="p")
     plan = dict(GOOD_PLAN)
     plan["slides"] = GOOD_PLAN["slides"][:2]
     result = tools["write_plan"].handler({"plan": plan})
@@ -187,7 +187,7 @@ def test_write_plan_self_heals_region_outside_safe_area(ws, bridge) -> None:
 
     真正要保证的是：**落盘的 plan 里所有 region 都在安全区内**。
     """
-    tools = build_tools(ws, bridge=bridge, prompt="p", mode="plan")
+    tools = build_tools(ws, bridge=bridge, prompt="p")
     plan = {
         **GOOD_PLAN,
         "slides": [
@@ -218,7 +218,7 @@ def test_write_plan_self_heals_region_outside_safe_area(ws, bridge) -> None:
 
 def test_write_plan_rejects_unhealable_structure(ws, bridge) -> None:
     """机械修复不了的结构错误必须拒绝，而不是放行。"""
-    tools = build_tools(ws, bridge=bridge, prompt="p", mode="plan")
+    tools = build_tools(ws, bridge=bridge, prompt="p")
     plan = {
         **GOOD_PLAN,
         "slides": [
@@ -236,7 +236,7 @@ def test_write_plan_rejects_unhealable_structure(ws, bridge) -> None:
 
 
 def test_write_plan_rejects_warm_cream_palette(ws, bridge) -> None:
-    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会", mode="plan")
+    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会")
     plan = dict(GOOD_PLAN)
     plan["palette"] = {**GOOD_PLAN["palette"], "bg": "#F4F1EA", "text": "#222222"}
     result = tools["write_plan"].handler({"plan": plan})
@@ -247,12 +247,12 @@ def test_write_plan_rejects_warm_cream_palette(ws, bridge) -> None:
 
 
 def test_write_plan_empty_rejected(ws, bridge) -> None:
-    tools = build_tools(ws, bridge=bridge, prompt="p", mode="plan")
+    tools = build_tools(ws, bridge=bridge, prompt="p")
     assert tools["write_plan"].handler({"plan": {}})["ok"] is False
 
 
 def test_read_plan_after_write(ws, bridge) -> None:
-    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会", mode="plan")
+    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会")
     tools["write_plan"].handler({"plan": GOOD_PLAN})
     result = tools["read_plan"].handler({})
     assert result["ok"] is True
@@ -260,7 +260,7 @@ def test_read_plan_after_write(ws, bridge) -> None:
 
 
 def test_read_plan_before_write_fails(ws, bridge) -> None:
-    tools = build_tools(ws, bridge=bridge, prompt="p", mode="plan")
+    tools = build_tools(ws, bridge=bridge, prompt="p")
     assert tools["read_plan"].handler({})["ok"] is False
 
 
@@ -290,26 +290,18 @@ def _four_page_plan() -> dict:
     return {**GOOD_PLAN, "slides": [*GOOD_PLAN["slides"], extra]}
 
 
-def test_plan_mode_rejects_page_count_drift(ws, bridge) -> None:
-    """plan 模式下页数固定——下游流水线按 preset_plan 严格校验。"""
-    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会", mode="plan")
-    result = tools["write_plan"].handler({"plan": _four_page_plan()})
-    assert result["ok"] is False
-    assert any("页数" in b for b in result["blocking"])
-
-
-def test_full_mode_allows_page_count_drift(tmp_path, bridge) -> None:
-    """full 模式下 agent 可以自行增减页数——这是它相对流水线的核心自由度。"""
-    ws = Workspace.create(tmp_path / "full", style="dark-tech", pages=3, mode="full")
-    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会", mode="full")
+def test_agent_allows_page_count_drift(tmp_path, bridge) -> None:
+    """agent 可以自行增减页数——这是它相对流水线的核心自由度。"""
+    ws = Workspace.create(tmp_path / "full", style="dark-tech", pages=3)
+    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会")
     result = tools["write_plan"].handler({"plan": _four_page_plan()})
     assert result["ok"] is True, result
     assert result["slides"] == 4
 
 
-def test_full_mode_rejects_page_count_out_of_range(tmp_path, bridge) -> None:
-    ws = Workspace.create(tmp_path / "full2", style="dark-tech", pages=3, mode="full")
-    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会", mode="full")
+def test_agent_rejects_page_count_out_of_range(tmp_path, bridge) -> None:
+    ws = Workspace.create(tmp_path / "full2", style="dark-tech", pages=3)
+    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会")
     plan = {**GOOD_PLAN, "slides": GOOD_PLAN["slides"][:2]}
     result = tools["write_plan"].handler({"plan": plan})
     assert result["ok"] is False
@@ -317,8 +309,8 @@ def test_full_mode_rejects_page_count_out_of_range(tmp_path, bridge) -> None:
 
 
 def test_delete_page_reduces_plan(tmp_path, bridge) -> None:
-    ws = Workspace.create(tmp_path / "full3", style="dark-tech", pages=3, mode="full")
-    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会", mode="full")
+    ws = Workspace.create(tmp_path / "full3", style="dark-tech", pages=3)
+    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会")
     tools["write_plan"].handler({"plan": _four_page_plan()})
     result = tools["delete_page"].handler({"file": "02_content.svg"})
     assert result["ok"] is True
@@ -326,7 +318,7 @@ def test_delete_page_reduces_plan(tmp_path, bridge) -> None:
 
 
 def test_delete_page_blocks_below_three(ws, bridge) -> None:
-    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会", mode="plan")
+    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会")
     tools["write_plan"].handler({"plan": GOOD_PLAN})
     tools["delete_page"].handler({"file": "03_ending.svg"})
     tools["delete_page"].handler({"file": "02_content.svg"})
@@ -336,13 +328,13 @@ def test_delete_page_blocks_below_three(ws, bridge) -> None:
 
 
 def test_delete_missing_page(ws, bridge) -> None:
-    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会", mode="plan")
+    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会")
     tools["write_plan"].handler({"plan": GOOD_PLAN})
     assert tools["delete_page"].handler({"file": "nope.svg"})["ok"] is False
 
 
 def test_insert_page_after_anchor(ws, bridge) -> None:
-    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会", mode="plan")
+    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会")
     tools["write_plan"].handler({"plan": GOOD_PLAN})
     extra = {
         "file": "02b_extra.svg",
@@ -367,7 +359,7 @@ def test_insert_page_after_anchor(ws, bridge) -> None:
 
 
 def test_insert_page_rejects_duplicate_file(ws, bridge) -> None:
-    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会", mode="plan")
+    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会")
     tools["write_plan"].handler({"plan": GOOD_PLAN})
     result = tools["insert_page"].handler({"slide": GOOD_PLAN["slides"][0]})
     assert result["ok"] is False
@@ -375,19 +367,12 @@ def test_insert_page_rejects_duplicate_file(ws, bridge) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 模式隔离：plan 模式不该有 SVG 工具
+# 工具集：规划 + 逐页 SVG 全部注册
 # ---------------------------------------------------------------------------
 
 
-def test_plan_mode_has_no_svg_tools(ws, bridge) -> None:
-    tools = build_tools(ws, bridge=bridge, prompt="p", mode="plan")
-    assert "write_page" not in tools
-    assert "check_page" not in tools
-    assert "write_plan" in tools
-
-
-def test_full_mode_has_svg_tools(ws, bridge) -> None:
-    tools = build_tools(ws, bridge=bridge, prompt="p", mode="full")
+def test_agent_has_svg_tools(ws, bridge) -> None:
+    tools = build_tools(ws, bridge=bridge, prompt="p")
     for name in ("write_page", "read_page", "edit_page", "check_page", "check_all"):
         assert name in tools, name
 
@@ -398,7 +383,7 @@ def test_full_mode_has_svg_tools(ws, bridge) -> None:
 
 
 def test_every_tool_has_valid_spec(ws, bridge) -> None:
-    tools = build_tools(ws, bridge=bridge, prompt="p", mode="full")
+    tools = build_tools(ws, bridge=bridge, prompt="p")
     for name, tool in tools.items():
         spec = tool.spec()
         assert spec["name"] == name
@@ -435,17 +420,17 @@ def _clean_svg(title: str = "发布会") -> str:
 
 def test_write_page_runs_fusion_audit(tmp_path, bridge) -> None:
     """write_page 的四道门禁要真的跑起来：融合审计漏传参数会 TypeError 而不是正常返回。"""
-    ws = Workspace.create(tmp_path / "fullwp", style="dark-tech", pages=3, mode="full")
-    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会", mode="full")
+    ws = Workspace.create(tmp_path / "fullwp", style="dark-tech", pages=3)
+    tools = build_tools(ws, bridge=bridge, prompt="AI 产品发布会")
     result = tools["write_page"].handler({"file": "01_cover.svg", "svg": _clean_svg()})
     assert result.get("ok") is True, result
     assert (ws.root / "svg_output" / "01_cover.svg").is_file()
 
 
 def test_write_page_rejects_image_without_prepared_file(tmp_path, bridge) -> None:
-    """full 模式不排版生图：页面引用 <image> 必须被拦下，而不是留个坏引用等导出炸。"""
-    ws = Workspace.create(tmp_path / "fullwp2", style="dark-tech", pages=3, mode="full")
-    tools = build_tools(ws, bridge=bridge, prompt="p", mode="full")
+    """不排版生图：页面引用 <image> 必须被拦下，而不是留个坏引用等导出炸。"""
+    ws = Workspace.create(tmp_path / "fullwp2", style="dark-tech", pages=3)
+    tools = build_tools(ws, bridge=bridge, prompt="p")
     svg = _clean_svg().replace(
         '  <g id="body"',
         '  <image id="hero" href="../images/hero.png" x="700" y="200" '
@@ -463,17 +448,15 @@ def test_write_page_rejects_image_without_prepared_file(tmp_path, bridge) -> Non
 # ---------------------------------------------------------------------------
 
 
-def test_full_mode_registers_prepare_images(ws, bridge) -> None:
-    tools = build_tools(ws, bridge=bridge, prompt="p", mode="full")
+def test_agent_registers_prepare_images(ws, bridge) -> None:
+    tools = build_tools(ws, bridge=bridge, prompt="p")
     assert "prepare_images" in tools
-    plan_tools = build_tools(ws, bridge=bridge, prompt="p", mode="plan")
-    assert "prepare_images" not in plan_tools
 
 
 def test_prepare_images_disabled_explains_why(tmp_path, bridge) -> None:
     """关掉配图时不静默生成，要说清"本次只能用 SVG 画版面"。"""
-    ws = Workspace.create(tmp_path / "noimg", style="dark-tech", pages=3, mode="full")
-    tools = build_tools(ws, bridge=bridge, prompt="p", mode="full", images_enabled=False)
+    ws = Workspace.create(tmp_path / "noimg", style="dark-tech", pages=3)
+    tools = build_tools(ws, bridge=bridge, prompt="p", images_enabled=False)
     tools["write_plan"].handler({"plan": GOOD_PLAN})
     result = tools["prepare_images"].handler({})
     assert result["ok"] is False
@@ -492,8 +475,8 @@ def test_prepare_images_backfills_plan(tmp_path, bridge, monkeypatch) -> None:
         return []
 
     monkeypatch.setattr(pipeline, "_materialize_plan_images", fake_materialize)
-    ws = Workspace.create(tmp_path / "img1", style="dark-tech", pages=3, mode="full")
-    tools = build_tools(ws, bridge=bridge, prompt="p", mode="full", images_enabled=True)
+    ws = Workspace.create(tmp_path / "img1", style="dark-tech", pages=3)
+    tools = build_tools(ws, bridge=bridge, prompt="p", images_enabled=True)
     tools["write_plan"].handler({"plan": GOOD_PLAN})
     result = tools["prepare_images"].handler({})
     assert result["ok"] is True, result
@@ -517,8 +500,8 @@ def test_prepare_images_all_pages_opt_out(tmp_path, bridge, monkeypatch) -> None
     plan = json.loads(json.dumps(GOOD_PLAN))
     for slide in plan["slides"]:
         slide["need_image"] = False
-    ws = Workspace.create(tmp_path / "img2", style="dark-tech", pages=3, mode="full")
-    tools = build_tools(ws, bridge=bridge, prompt="p", mode="full", images_enabled=True)
+    ws = Workspace.create(tmp_path / "img2", style="dark-tech", pages=3)
+    tools = build_tools(ws, bridge=bridge, prompt="p", images_enabled=True)
     tools["write_plan"].handler({"plan": plan})
     result = tools["prepare_images"].handler({})
     assert result["ok"] is True
@@ -538,8 +521,8 @@ def test_write_page_requires_planned_image(tmp_path, bridge, monkeypatch) -> Non
         return []
 
     monkeypatch.setattr(pipeline, "_materialize_plan_images", fake_materialize)
-    ws = Workspace.create(tmp_path / "img3", style="dark-tech", pages=3, mode="full")
-    tools = build_tools(ws, bridge=bridge, prompt="p", mode="full", images_enabled=True)
+    ws = Workspace.create(tmp_path / "img3", style="dark-tech", pages=3)
+    tools = build_tools(ws, bridge=bridge, prompt="p", images_enabled=True)
     tools["write_plan"].handler({"plan": GOOD_PLAN})
     prepared = tools["prepare_images"].handler({})
     cover_img = next(

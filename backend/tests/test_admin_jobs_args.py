@@ -38,7 +38,6 @@ def _args(**over: object) -> list[str]:
 def test_default_pipeline_args_unchanged() -> None:
     args = _args()
     assert "--engine" not in args
-    assert "--agent-full" not in args
     assert "--package-only" not in args
     assert args[-2:] == ["--", "发布会"]
 
@@ -47,13 +46,11 @@ def test_agent_args_carry_engine_and_steps() -> None:
     args = _args(engine="agent", agent_max_steps=12)
     assert args[args.index("--engine") + 1] == "agent"
     assert args[args.index("--agent-max-steps") + 1] == "12"
-    assert "--agent-full" not in args
     assert "--package-only" not in args
 
 
-def test_agent_full_and_package_only() -> None:
-    args = _args(engine="agent", agent_full=True, package_only=True)
-    assert "--agent-full" in args
+def test_agent_package_only() -> None:
+    args = _args(engine="agent", package_only=True)
     assert "--package-only" in args
     assert args[-2] == "--"
 

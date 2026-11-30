@@ -6,7 +6,7 @@
 1. ``finish`` 必走独立验收，模型说的不算；
 2. 预算到顶 → 降级交付（partial），不是抛错；
 3. 停滞 → 终止，不烧完预算；
-4. 验收通过后 plan 模式下**交给流水线**（样式与编译仍归 PPT Master）。
+4. 验收通过后直接导出 PPTX（不再交给流水线）。
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ import pytest
 import config
 import llm
 from ppt_master.engines.agent.loop import AgentEngine
-from ppt_master.engines.base import Budget, EngineResult, GenerateSpec, RunContext, SkillBridge
+from ppt_master.engines.base import Budget, GenerateSpec, RunContext, SkillBridge
 
 GOOD_PLAN = {
     "template_id": "星河智能产品发布会",
@@ -97,13 +97,19 @@ GOOD_PLAN = {
 
 
 class FakeBridge(SkillBridge):
-    """假 Skill：plan 模式只需 catalog / style_card / ready。"""
+    """假 Skill：提供 catalog / style_card / ready / init_project / export。"""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.exports: list[Path] = []
 
     def ready(self) -> None:
         return None
 
-    def init_project(self, name: str) -> Path:  # pragma: no cover - plan 模式不用
-        raise NotImplementedError
+    def init_project(self, name: str) -> Path:
+        project = self.root / name
+        project.mkdir(parents=True, exist_ok=True)
+        return project
 
     def catalog(self) -> list[dict]:
         return [{"id": "dark-tech", "label_zh": "暗色科技"}]
@@ -118,6 +124,10 @@ class FakeBridge(SkillBridge):
         return []
 
     def export_pptx(self, project, pptx_out, *, flags):
+        path = Path(pptx_out)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fake-pptx")
+        self.exports.append(path)
         return None
 
 
@@ -163,54 +173,67 @@ def _stub_llm_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 
 def _ctx(tmp_path: Path) -> RunContext:
-    return RunContext(log=lambda s: None, bridge=FakeBridge())
+    return RunContext(log=lambda s: None, bridge=FakeBridge(tmp_path))
 
 
-def _patch_pipeline(monkeypatch: pytest.MonkeyPatch, row: dict[str, Any]) -> dict[str, Any]:
-    """替换 run_one_package，并记录是否收到 preset_plan。"""
-    captured: dict[str, Any] = {}
+def _stub_verdict(
+    monkeypatch: pytest.MonkeyPatch, *, ok: bool = True, blocking: list[str] | None = None
+) -> tuple[list[str], list[bool]]:
+    """替换独立验收，返回 (calls, strict_flags) 供断言。"""
+    from ppt_master.engines.agent import acceptance
 
-    def fake_run_one_package(prompt: str, **kwargs: Any) -> dict[str, Any]:
-        captured.update(kwargs)
-        captured["prompt"] = prompt
-        return row
+    calls: list[str] = []
+    strict_flags: list[bool] = []
 
+    def fake_check(ws, prompt, bridge, *, strict=True):
+        calls.append(prompt)
+        strict_flags.append(strict)
+        return acceptance.Verdict(ok=ok, blocking=list(blocking or []))
+
+    monkeypatch.setattr(acceptance, "check_full_stage", fake_check)
+    return calls, strict_flags
+
+
+def _stub_export(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """替换 HTML 转包，记录是否被调用。"""
     import ppt_master.pipeline as pipeline
 
-    monkeypatch.setattr(pipeline, "run_one_package", fake_run_one_package)
+    captured: dict[str, Any] = {"convert_called": False}
+
+    def fake_convert(pptx_path, *, template_id, out_root, **kwargs):
+        captured["convert_called"] = True
+        captured["pptx_path"] = pptx_path
+        captured["template_id"] = template_id
+        return Path(out_root) / template_id
+
+    monkeypatch.setattr(pipeline, "_convert_to_html_slide", fake_convert)
+    monkeypatch.setattr(pipeline, "_write_usage_into_template", lambda *a, **kw: None)
     return captured
 
 
 def _spec(**over: Any) -> GenerateSpec:
-    base = dict(prompt="AI 产品发布会", style="dark-tech", pages=3)
+    base = dict(
+        prompt="AI 产品发布会", style="dark-tech", pages=3, template_id="abc123"
+    )
     base.update(over)
     return GenerateSpec(**base)
 
 
-PIPELINE_ROW = {
-    "ok": True,
-    "template_id": "abc123",
-    "output_dir": "/tmp/out",
-    "project": "/tmp/project",
-    "quality_gate": "passed",
-    "render": "svg",
-}
-
-
 # ---------------------------------------------------------------------------
-# 正常路径：规划 → 验收 → 交给流水线
+# 正常路径：规划 → 独立验收 → 直接导出
 # ---------------------------------------------------------------------------
 
 
-def test_plan_mode_accepts_and_hands_off_to_pipeline(
+def test_full_mode_accepts_and_exports(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    captured = _patch_pipeline(monkeypatch, PIPELINE_ROW)
+    verdict_calls, strict_flags = _stub_verdict(monkeypatch)
+    exported = _stub_export(monkeypatch)
     scripted = ScriptedLLM(
         [
             _reply("read_style_card", {"style": "dark-tech"}),
             _reply("write_plan", {"plan": GOOD_PLAN}),
-            _reply("finish", {"summary": "3 页规划完成"}),
+            _reply("finish", {"summary": "3 页完成"}),
         ]
     )
     monkeypatch.setattr(llm, "chat_tools", scripted)
@@ -220,13 +243,18 @@ def test_plan_mode_accepts_and_hands_off_to_pipeline(
     assert result.ok is True
     assert result.engine == "agent"
     assert result.template_id == "abc123"
-    # 关键：plan 被注入流水线，SVG/样式/导出仍是 PPT Master 那一套
-    assert captured["preset_plan"]["template_id"] == "星河智能产品发布会"
-    assert captured["pages"] == 3
+    assert result.quality_gate == "agent-verified"
+    assert verdict_calls == ["AI 产品发布会"]
+    assert strict_flags == [True], "agent 验收必须是 strict"
+    assert exported["convert_called"] is True
+    assert (tmp_path / "drafts" / "abc123.pptx").is_file()
 
 
-def test_agent_result_marks_handoff(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _patch_pipeline(monkeypatch, PIPELINE_ROW)
+def test_agent_result_tracks_steps_and_trace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_verdict(monkeypatch)
+    _stub_export(monkeypatch)
     monkeypatch.setattr(
         llm,
         "chat_tools",
@@ -238,8 +266,9 @@ def test_agent_result_marks_handoff(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         ),
     )
     result = AgentEngine().run(_spec(), _ctx(tmp_path))
-    assert result.raw.get("agent_plan_handoff") is True
-    assert result.steps >= 1
+    assert result.steps >= 1, "普通工具步计入 trace（finish 走独立验收不计）"
+    assert result.llm_calls >= 2
+    assert result.trace_path and Path(result.trace_path).is_file()
 
 
 # ---------------------------------------------------------------------------
@@ -247,8 +276,10 @@ def test_agent_result_marks_handoff(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 # ---------------------------------------------------------------------------
 
 
-def test_finish_rejected_when_plan_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """没写 plan 就 finish：必须被拒，且最终降级而不是假装成功。"""
+def test_finish_rejected_when_plan_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """没写 plan 就 finish：真实验收必拒，最终降级而不是假装成功。"""
     monkeypatch.setattr(
         llm, "chat_tools", ScriptedLLM([_reply("finish", {"summary": "done"})])
     )
@@ -258,12 +289,16 @@ def test_finish_rejected_when_plan_missing(tmp_path: Path, monkeypatch: pytest.M
     assert "finish" in (result.reason or "")
 
 
-def test_finish_retries_then_degrades(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_finish_retries_then_degrades(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """连续被拒达到上限后终止——不允许无限自我说服。"""
+    verdict_calls, _ = _stub_verdict(monkeypatch, ok=False, blocking=["缺陷未修"])
     scripted = ScriptedLLM([_reply("finish", {})])
     monkeypatch.setattr(llm, "chat_tools", scripted)
-    result = AgentEngine().run(_spec(), _ctx(tmp_path), )
+    result = AgentEngine().run(_spec(), _ctx(tmp_path))
     assert result.status == "partial"
+    assert len(verdict_calls) == 3, "最多复检 3 次"
     assert scripted.calls <= 4, f"应早停，实际调用 {scripted.calls} 次"
 
 
@@ -271,12 +306,24 @@ def test_rejected_finish_then_fix_then_accept(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """被拒 → 按提示修 → 再 finish → 通过。这是正常修复回路。"""
-    captured = _patch_pipeline(monkeypatch, PIPELINE_ROW)
-    bad_plan = {**GOOD_PLAN, "palette": {**GOOD_PLAN["palette"], "bg": "#F4F1EA", "text": "#222222"}}
+    from ppt_master.engines.agent import acceptance
+
+    verdicts = [
+        acceptance.Verdict(ok=False, blocking=["样式闸门未过"]),
+        acceptance.Verdict(ok=True),
+    ]
+    calls: list[int] = []
+
+    def fake_check(ws, prompt, bridge, *, strict=True):
+        calls.append(len(calls))
+        return verdicts[min(len(calls) - 1, len(verdicts) - 1)]
+
+    monkeypatch.setattr(acceptance, "check_full_stage", fake_check)
+    _stub_export(monkeypatch)
     scripted = ScriptedLLM(
         [
-            _reply("write_plan", {"plan": bad_plan}),   # 会被样式闸门拒
-            _reply("finish", {}),                        # 无 plan，被拒
+            _reply("write_plan", {"plan": GOOD_PLAN}),  # 写入
+            _reply("finish", {}),                        # 第一次被拒
             _reply("write_plan", {"plan": GOOD_PLAN}),   # 修正
             _reply("finish", {}),                        # 通过
         ]
@@ -284,7 +331,7 @@ def test_rejected_finish_then_fix_then_accept(
     monkeypatch.setattr(llm, "chat_tools", scripted)
     result = AgentEngine().run(_spec(budget=Budget(max_steps=10)), _ctx(tmp_path))
     assert result.ok is True
-    assert captured["preset_plan"]["template_id"] == "星河智能产品发布会"
+    assert len(calls) == 2
 
 
 # ---------------------------------------------------------------------------
@@ -329,13 +376,13 @@ def test_stall_detected_terminates_early(tmp_path: Path, monkeypatch: pytest.Mon
 
 class UnreadyBridge(FakeBridge):
     def ready(self) -> None:
-        raise __import__("ppt_master.engines.base", fromlist=["EngineError"]).EngineError(
-            "未找到 PPT Master Skill"
-        )
+        from ppt_master.engines.base import EngineError
+
+        raise EngineError("未找到 PPT Master Skill")
 
 
 def test_missing_skill_refuses_to_start(tmp_path: Path) -> None:
-    ctx = RunContext(log=lambda s: None, bridge=UnreadyBridge())
+    ctx = RunContext(log=lambda s: None, bridge=UnreadyBridge(tmp_path))
     result = AgentEngine().run(_spec(), ctx)
     assert result.ok is False
     assert result.status == "failed"
@@ -361,7 +408,8 @@ def test_degrade_keeps_workdir_and_trace(tmp_path: Path, monkeypatch: pytest.Mon
 
 def test_tool_error_does_not_kill_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """单次工具失败应回灌给模型，而不是终止整个循环。"""
-    captured = _patch_pipeline(monkeypatch, PIPELINE_ROW)
+    _stub_verdict(monkeypatch)
+    _stub_export(monkeypatch)
     scripted = ScriptedLLM(
         [
             _reply("no_such_tool", {}),                  # 未知工具 → 错误回灌
@@ -372,7 +420,7 @@ def test_tool_error_does_not_kill_loop(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(llm, "chat_tools", scripted)
     result = AgentEngine().run(_spec(budget=Budget(max_steps=10)), _ctx(tmp_path))
     assert result.ok is True
-    assert captured["preset_plan"]
+    assert scripted.calls == 3
 
 
 # ---------------------------------------------------------------------------
@@ -380,23 +428,12 @@ def test_tool_error_does_not_kill_loop(tmp_path: Path, monkeypatch: pytest.Monke
 # ---------------------------------------------------------------------------
 
 
-def test_package_only_passes_flag_to_pipeline(
+def test_package_only_skips_html_pack(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """plan 模式必须把 package_only 透传给 run_one_package。"""
-    captured = _patch_pipeline(
-        monkeypatch,
-        {
-            "ok": True,
-            "template_id": None,
-            "pptx": "/tmp/out/x.pptx",
-            "output_dir": "/tmp/out",
-            "quality_gate": "passed",
-            "format": "pptx",
-            "render": "pptx",
-            "package_only": True,
-        },
-    )
+    """package_only=true 时验收通过后只导出 PPTX，不转 HTML 包。"""
+    _stub_verdict(monkeypatch)
+    exported = _stub_export(monkeypatch)
     monkeypatch.setattr(
         llm,
         "chat_tools",
@@ -407,16 +444,17 @@ def test_package_only_passes_flag_to_pipeline(
 
     result = AgentEngine().run(_spec(package_only=True), _ctx(tmp_path))
 
-    assert captured["package_only"] is True
+    assert exported["convert_called"] is False
     assert result.ok is True
     assert result.raw.get("package_only") is True
+    assert result.template_id is None
+    assert (tmp_path / "drafts" / "abc123.pptx").is_file()
 
 
-def test_package_only_defaults_off_for_pipeline_engine(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """不传 package_only 时行为必须与改动前一致：照样建 HTML 包。"""
-    captured = _patch_pipeline(monkeypatch, PIPELINE_ROW)
+def test_html_pack_by_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """不传 package_only 时照样转 HTML 包。"""
+    _stub_verdict(monkeypatch)
+    exported = _stub_export(monkeypatch)
     monkeypatch.setattr(
         llm,
         "chat_tools",
@@ -427,5 +465,5 @@ def test_package_only_defaults_off_for_pipeline_engine(
 
     result = AgentEngine().run(_spec(), _ctx(tmp_path))
 
-    assert captured["package_only"] is False
+    assert exported["convert_called"] is True
     assert result.template_id == "abc123"

@@ -528,8 +528,7 @@ def _build_ppt_master_args(
     report_path: Path,
     hint: str,
     engine: str = "pipeline",
-    agent_full: bool = False,
-    agent_max_steps: int = 40,
+    agent_max_steps: int = 60,
     package_only: bool = False,
 ) -> list[str]:
     args = [
@@ -565,8 +564,6 @@ def _build_ppt_master_args(
     )
     if engine == "agent":
         args.extend(["--engine", "agent", "--agent-max-steps", str(agent_max_steps)])
-        if agent_full:
-            args.append("--agent-full")
         if package_only:
             args.append("--package-only")
     args.extend(["--", hint])
@@ -732,8 +729,7 @@ def _spawn_per_pack_random(
                 report_path=pack_report,
                 hint=prompt,
                 engine=str(job.get("engine") or "pipeline"),
-                agent_full=bool(job.get("agentFull")),
-                agent_max_steps=int(job.get("agentMaxSteps") or 40),
+                agent_max_steps=int(job.get("agentMaxSteps") or 60),
                 package_only=bool(job.get("packageOnly")),
             )
             extra = dict(base_extra)
@@ -912,12 +908,11 @@ def start_generate_job(options: dict[str, Any]) -> dict[str, Any]:
     quality_gate = str(options.get("qualityGate") or "soft").strip().lower()
     if quality_gate not in ("soft", "strict", "skip"):
         quality_gate = "soft"
-    # 生成引擎：pipeline（默认，行为不变）| agent（Agent Loop，只接管规划）
+    # 生成引擎：pipeline（默认，行为不变）| agent（Agent Loop，全权负责规划 + SVG）
     engine = str(options.get("engine") or "pipeline").strip().lower()
     if engine not in ("pipeline", "agent"):
         engine = "pipeline"
-    agent_full = bool(options.get("agentFull"))
-    agent_max_steps = int(options.get("agentMaxSteps") or 40)
+    agent_max_steps = int(options.get("agentMaxSteps") or 60)
     # 只出 PPTX：Agent 线路当前阶段不接 HTML 转包，故默认开启
     package_only_raw = options.get("packageOnly")
     package_only = (
@@ -975,7 +970,6 @@ def start_generate_job(options: dict[str, Any]) -> dict[str, Any]:
         "packageFormat": "ppt-master",
         "pipeline": "ppt-master",
         "engine": engine,
-        "agentFull": agent_full if engine == "agent" else None,
         "agentMaxSteps": agent_max_steps if engine == "agent" else None,
         "packageOnly": package_only if engine == "agent" else None,
         "visualStyle": visual_style,
@@ -1068,14 +1062,12 @@ def start_generate_job(options: dict[str, Any]) -> dict[str, Any]:
         report_path=report_path,
         hint=hint,
         engine=engine,
-        agent_full=agent_full,
         agent_max_steps=agent_max_steps,
         package_only=package_only,
     )
 
     job["log"] += (
-        f"[pipeline] ppt-master · engine={engine}"
-        f"{' (full)' if engine == 'agent' and agent_full else ''}\n"
+        f"[pipeline] ppt-master · engine={engine}\n"
         f"[style] {visual_style}\n"
     )
     return _spawn(job, args, extra)

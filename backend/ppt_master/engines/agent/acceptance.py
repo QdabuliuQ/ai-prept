@@ -59,7 +59,7 @@ def _page_errors(report: dict[str, Any], file_name: str | None = None) -> list[s
 
 
 def check_plan_stage(ws: Workspace, prompt: str) -> Verdict:
-    """plan 模式的验收：只验规划（S1 阶段用）。"""
+    """整册验收的第一步：验规划契约（页数 / 几何 / 样式闸门）。"""
     blocking: list[str] = []
     warnings: list[str] = []
     checks: dict[str, Any] = {}
@@ -72,14 +72,9 @@ def check_plan_stage(ws: Workspace, prompt: str) -> Verdict:
     slides = [s for s in (plan.get("slides") or []) if isinstance(s, dict)]
     declared = len(slides)
 
-    # 1) 页数约束（按模式）——full 模式允许 agent 自行增减，plan 模式固定
-    if ws.mode == "full":
-        if not 3 <= declared <= 12:
-            blocking.append(f"页数 {declared} 超出 3..12 范围")
-    elif declared != ws.pages:
-        blocking.append(
-            f"页数 {declared} != 目标 {ws.pages}（plan 模式页数固定）"
-        )
+    # 1) 页数约束：agent 可围绕目标自行增减，但必须在 3..12 内
+    if not 3 <= declared <= 12:
+        blocking.append(f"页数 {declared} 超出 3..12 范围")
     checks["pages"] = declared
 
     # 2) 复用旧管线的几何/名册校验（不重新发明）
@@ -113,7 +108,7 @@ def check_full_stage(
     *,
     strict: bool = True,
 ) -> Verdict:
-    """full 模式的验收：规划 + 每页 SVG + 独立质检。"""
+    """整册验收：规划 + 每页 SVG + 独立质检。"""
     blocking: list[str] = []
     warnings: list[str] = []
     checks: dict[str, Any] = {}
@@ -128,7 +123,7 @@ def check_full_stage(
     except (WorkspaceError, json.JSONDecodeError) as exc:
         return Verdict(ok=False, blocking=blocking + [f"读取页面清单失败：{exc}"])
 
-    # 磁盘页数必须与 plan 声明一致（full 模式下 plan 由 agent 自己定）
+    # 磁盘页数必须与 plan 声明一致（plan 由 agent 自己定）
     if len(files) != checks.get("pages"):
         blocking.append(
             f"plan 声明 {checks.get('pages')} 页，但解析出 {len(files)} 个页文件名"
@@ -178,7 +173,7 @@ def check_full_stage(
 def _svg_project(ws: Workspace) -> Path:
     """质检脚本要的工程目录。
 
-    full 模式用 PPT Master 初始化的 project；若未初始化则退化为 workspace 根
+    用 PPT Master 初始化的 project；若未初始化则退化为 workspace 根
     （质检脚本按 ``svg_output/*.svg`` 找页面，两者结构一致）。
     """
     return ws.project if ws.project is not None else ws.root

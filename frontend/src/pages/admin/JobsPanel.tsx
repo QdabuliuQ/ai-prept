@@ -303,9 +303,7 @@ export function JobsPanel() {
         : "";
     const agent =
       row.engine === "agent"
-        ? ` · agent${row.agentFull ? "(full)" : ""}${
-            row.packageOnly ? "/pptx" : ""
-          }`
+        ? ` · agent${row.packageOnly ? "/pptx" : ""}`
         : "";
     return p
       ? `${n}×${p}页${refine}${repair}${gate}${strip}${palette}${thinking}${agent}`

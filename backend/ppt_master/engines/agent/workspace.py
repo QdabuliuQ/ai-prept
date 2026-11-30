@@ -49,14 +49,13 @@ class Workspace:
     """agent 运行期间的全部可变状态。
 
     ``root`` 是工作目录（放 plan.json / svg / trace / 快照）；
-    ``project`` 在 full 模式下由 PPT Master 的 ``project_manager.py init`` 创建，
+    ``project`` 由 PPT Master 的 ``project_manager.py init`` 创建，
     是 ``svg_to_pptx.py`` 真正需要的工程目录。
     """
 
     root: Path
     style: str
     pages: int
-    mode: str = "plan"
     project: Path | None = None
     plan: dict[str, Any] | None = None
     trace: list[StepRecord] = field(default_factory=list)
@@ -76,14 +75,13 @@ class Workspace:
         *,
         style: str,
         pages: int,
-        mode: str,
     ) -> "Workspace":
         root = Path(root)
         (root / ".agent" / "snapshots").mkdir(parents=True, exist_ok=True)
         (root / "slides").mkdir(parents=True, exist_ok=True)
         (root / "svg_output").mkdir(parents=True, exist_ok=True)
         (root / "images").mkdir(parents=True, exist_ok=True)
-        return cls(root=root, style=style, pages=pages, mode=mode)
+        return cls(root=root, style=style, pages=pages)
 
     # ---- plan ----
 

@@ -7,10 +7,8 @@
   ``style_guard``（四道样式闸门）、``workspace``（快照/回滚/trace）、
   本模块里的 job log 兼容与 finish 次数限制。
 
-两种模式：
-
-- ``plan``  —— S1 阶段：只产出 plan，SVG 交给既有流水线（``preset_plan`` 注入）。
-- ``full``  —— S2/S3 阶段：规划 + 逐页 SVG。
+Agent 引擎只有一种模式：规划 + 逐页 SVG 全权负责（页数可在 3..12 内浮动）。
+不再保留"只做规划"的中间档——它是 A/B 实验期的临时开关，现已移除。
 
 **验收权永不交给模型**：``finish`` 一定触发 ``acceptance``，模型说的"我修好了"
 不算数。
@@ -61,66 +59,51 @@ class AgentEngine(TemplateEngine):
         except EngineError as exc:
             return EngineResult.failure(AGENT_ENGINE, str(exc))
 
-        # 默认走 plan 模式的原因：S1 变量最干净——只测"规划是否变强"，
-        # SVG/样式/导出仍 100% 由 PPT Master 流水线负责。
-        mode = "full" if spec.allow_page_reshuffle else "plan"
-
-        return self._run_loop(spec, ctx, mode=mode)
+        return self._run_loop(spec, ctx)
 
     # ------------------------------------------------------------------
     # Loop
     # ------------------------------------------------------------------
 
-    def _run_loop(
-        self, spec: GenerateSpec, ctx: RunContext, *, mode: str
-    ) -> EngineResult:
+    def _run_loop(self, spec: GenerateSpec, ctx: RunContext) -> EngineResult:
         from llm import chat_tools, make_client_pool, tool_result_messages
         from config import llm_config
 
         log = ctx.log
-        started = ctx.started_at
         run_id = uuid.uuid4().hex[:8]
         root = self._workdir(spec, run_id)
 
-        if mode == "full":
-            # full 模式由 agent 直接产出 PPT Master 工程：工作区必须就是工程根目录，
-            # 否则页面写进 .agent-runs/<run>/svg_output，而 check_page / export_pptx
-            # 都去 projects/<name>/svg_output 找文件（--page SVG does not exist）。
-            try:
-                root = ctx.bridge.init_project(f"ai-prept-agent-{run_id}")
-                log(f"[agent] project={root}\n")
-            except Exception as exc:  # noqa: BLE001
-                log(f"[agent] project init skipped: {exc}\n")
+        # agent 直接产出 PPT Master 工程：工作区必须就是工程根目录，
+        # 否则页面写进 .agent-runs/<run>/svg_output，而 check_page / export_pptx
+        # 都去 projects/<name>/svg_output 找文件（--page SVG does not exist）。
+        try:
+            root = ctx.bridge.init_project(f"ai-prept-agent-{run_id}")
+            log(f"[agent] project={root}\n")
+        except Exception as exc:  # noqa: BLE001
+            log(f"[agent] project init skipped: {exc}\n")
 
-        ws = Workspace.create(root, style=spec.style, pages=spec.pages, mode=mode)
-        if mode == "full":
-            ws.project = root
+        ws = Workspace.create(root, style=spec.style, pages=spec.pages)
+        ws.project = root
 
         tools = build_tools(
             ws,
             bridge=ctx.bridge,
             prompt=spec.prompt,
-            mode=mode,
             images_enabled=bool(self._images_enabled(spec, ctx)),
             log=log,
         )
-        tools["finish"] = self._finish_tool(ws, spec, ctx, mode=mode)
+        tools["finish"] = self._finish_tool(ws, spec, ctx)
 
         messages: list[dict[str, Any]] = [
             {
                 "role": "system",
                 "content": prompts_mod.system_prompt(
-                    style=spec.style, pages=spec.pages, mode=mode, prompt=spec.prompt
+                    style=spec.style, pages=spec.pages, prompt=spec.prompt
                 ),
             },
             {
                 "role": "user",
-                "content": (
-                    "开始。先用 read_style_card 读一下本次要用的风格卡，"
-                    f"然后产出 {spec.pages} 页的规划。"
-                    if mode == "plan"
-                    else "开始。先读风格卡，再规划页表，然后逐页写 SVG。"
-                ),
+                "content": "开始。先读风格卡，再规划页表，然后逐页写 SVG。",
             },
         ]
 
@@ -139,7 +122,7 @@ class AgentEngine(TemplateEngine):
 
             # Loop：一轮模型调用
             ws.llm_calls += 1
-            self._job_log(f"[agent-step] n={step} phase=call mode={mode}\n")
+            self._job_log(f"[agent-step] n={step} phase=call\n")
             try:
                 reply = chat_tools(
                     model=cfg.model,
@@ -171,14 +154,14 @@ class AgentEngine(TemplateEngine):
             # finish 特判：必须走独立验收
             if call.name == "finish":
                 finish_attempts += 1
-                verdict = self._verify(ws, spec, ctx, mode=mode)
+                verdict = self._verify(ws, spec, ctx)
                 last_verdict = verdict.to_payload()
                 self._job_log(
                     f"[agent-gate] n={step} finish=1 ok={int(verdict.ok)} "
                     f"blocking={len(verdict.blocking)}\n"
                 )
                 if verdict.ok:
-                    return self._accept(ws, spec, ctx, mode=mode)
+                    return self._accept(ws, spec, ctx)
                 if finish_attempts >= _MAX_FINISH_ATTEMPTS:
                     return self._degrade(
                         ws,
@@ -254,10 +237,10 @@ class AgentEngine(TemplateEngine):
     # ------------------------------------------------------------------
 
     def _finish_tool(
-        self, ws: Workspace, spec: GenerateSpec, ctx: RunContext, *, mode: str
+        self, ws: Workspace, spec: GenerateSpec, ctx: RunContext
     ) -> Tool:
         def handler(args: dict[str, Any]) -> dict[str, Any]:
-            verdict = self._verify(ws, spec, ctx, mode=mode)
+            verdict = self._verify(ws, spec, ctx)
             payload = verdict.to_payload()
             payload["summary"] = str(args.get("summary") or "")[:400]
             if str(args.get("reason") or "").strip():
@@ -301,11 +284,9 @@ class AgentEngine(TemplateEngine):
         return bool(spec.with_images)
 
     def _verify(
-        self, ws: Workspace, spec: GenerateSpec, ctx: RunContext, *, mode: str
+        self, ws: Workspace, spec: GenerateSpec, ctx: RunContext
     ) -> acceptance_mod.Verdict:
         """唯一验收入口。agent 永远比流水线更严：不接受 soft-pass。"""
-        if mode == "plan":
-            return acceptance_mod.check_plan_stage(ws, spec.prompt)
         return acceptance_mod.check_full_stage(
             ws, spec.prompt, ctx.bridge, strict=True
         )
@@ -322,61 +303,10 @@ class AgentEngine(TemplateEngine):
         return None
 
     def _accept(
-        self, ws: Workspace, spec: GenerateSpec, ctx: RunContext, *, mode: str
-    ) -> EngineResult:
-        """验收通过后的交付。
-
-        plan 模式：把 plan 交给流水线 ``preset_plan`` 走完 SVG→PPTX→HTML，
-        这保证样式/编译/质检仍是 PPT Master 的那一套。
-        """
-        if mode == "plan":
-            return self._deliver_via_pipeline(ws, spec, ctx)
-        return self._deliver_direct(ws, spec, ctx)
-
-    def _deliver_via_pipeline(
         self, ws: Workspace, spec: GenerateSpec, ctx: RunContext
     ) -> EngineResult:
-        from ppt_master.pipeline import run_one_package
-
-        plan = ws.load_plan()
-        ctx.log(
-            f"[agent] plan accepted in {ws.llm_calls} calls; "
-            "handing off to pipeline (preset_plan)\n"
-        )
-        started = time.time()
-        try:
-            row = run_one_package(
-                spec.prompt,
-                pages=spec.pages,
-                visual_style=spec.style,
-                template_id=spec.template_id,
-                out_root=spec.out_root,
-                mock=ctx.mock,
-                skip_images=None if spec.with_images is None else not spec.with_images,
-                palette_refine=spec.palette_refine,
-                slide_concurrency=spec.slide_concurrency,
-                fast_preview=spec.fast_preview,
-                svg_repair=spec.svg_repair,
-                quality_gate=spec.quality_gate,
-                strip_unsupported=spec.strip_unsupported,
-                preset_plan=plan,
-                package_only=spec.package_only,
-                log=ctx.log,
-            )
-        except Exception as exc:  # noqa: BLE001
-            return EngineResult.failure(AGENT_ENGINE, f"流水线交付失败：{exc}")
-
-        result = EngineResult.from_pipeline_row(
-            row if isinstance(row, dict) else {},
-            wall_seconds=ctx.elapsed(),
-        )
-        result.engine = AGENT_ENGINE
-        result.steps = len(ws.trace)
-        result.llm_calls = ws.llm_calls
-        result.trace_path = str(ws.root / ".agent" / "trace.jsonl")
-        result.raw["agent_plan_handoff"] = True
-        result.raw["agent_steps"] = result.steps
-        return result
+        """验收通过后直接交付：导出 PPTX 并落模板包。"""
+        return self._deliver_direct(ws, spec, ctx)
 
     def _deliver_direct(
         self, ws: Workspace, spec: GenerateSpec, ctx: RunContext

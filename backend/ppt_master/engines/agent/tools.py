@@ -114,25 +114,14 @@ def _tool_write_plan(ws: Workspace, prompt: str) -> Tool:
             return {"ok": False, "error": "plan 为空"}
         candidate = dict(plan)
 
-        # 页数约束按模式分流——这是 agent 的核心自由度，必须显式处理：
-        #   plan 模式：页数必须等于目标（下游流水线按 preset_plan 严格校验）
-        #   full 模式：允许在 3..12 内浮动（"这页该拆两页"是真实需求）
+        # agent 的核心自由度：页数围绕目标在 3..12 内浮动
+        # （"这页该拆两页"是真实需求，不再有"只做规划"模式要求页数相等）
         declared = len([s for s in (candidate.get("slides") or []) if isinstance(s, dict)])
-        if ws.mode == "full":
-            if not 3 <= declared <= 12:
-                return {
-                    "ok": False,
-                    "stage": "shape",
-                    "blocking": [f"页数 {declared} 超出 3..12 范围"],
-                }
-        elif declared != ws.pages:
+        if not 3 <= declared <= 12:
             return {
                 "ok": False,
                 "stage": "shape",
-                "blocking": [
-                    f"页数 {declared} != 目标 {ws.pages}；"
-                    "plan 模式页数固定（要调整页数请用 full 模式）"
-                ],
+                "blocking": [f"页数 {declared} 超出 3..12 范围"],
             }
 
         # 门禁 1：复用旧管线的几何/名册校验（先自愈机械错误，再复验）
@@ -185,7 +174,17 @@ def _tool_write_plan(ws: Workspace, prompt: str) -> Tool:
                 "label_zh": {"type": "string"},
                 "product": {"type": "string"},
                 "visual_style": {"type": "string"},
-                "palette": {"type": "object"},
+                "palette": _obj(
+                    {
+                        "bg": {"type": "string", "description": "画布底色，#RRGGBB"},
+                        "panel": {"type": "string", "description": "卡片/面板底色，#RRGGBB"},
+                        "text": {"type": "string", "description": "主文字色，#RRGGBB"},
+                        "muted": {"type": "string", "description": "次要文字色，#RRGGBB"},
+                        "accent": {"type": "string", "description": "主强调色，#RRGGBB"},
+                        "accent2": {"type": "string", "description": "辅助强调色，#RRGGBB"},
+                    },
+                    ["bg", "panel", "text", "muted", "accent", "accent2"],
+                ),
                 "slides": {"type": "array", "items": {"type": "object"}},
             },
             ["slides"],
@@ -666,11 +665,10 @@ def build_tools(
     *,
     bridge: SkillBridge,
     prompt: str,
-    mode: str,
     images_enabled: bool = False,
     log: Callable[[str], None] | None = None,
 ) -> dict[str, Tool]:
-    """按模式组装工具表。
+    """组装完整工具表（规划 + 逐页 SVG）。
 
     ``images_enabled`` 由调用方按 skipImage / mock 决定，只影响
     ``prepare_images`` 是否可用——关掉时它仍注册，但调用会直接说明原因，
@@ -683,15 +681,12 @@ def build_tools(
         _tool_read_plan(ws),
         _tool_delete_page(ws),
         _tool_insert_page(ws),
+        _tool_prepare_images(ws, enabled=images_enabled, log=log),
+        _tool_write_page(ws),
+        _tool_read_page(ws),
+        _tool_edit_page(ws),
+        _tool_check_page(ws, bridge),
+        _tool_check_all(ws, bridge),
+        _tool_measure_render(ws),
     ]
-    if mode == "full":
-        tools += [
-            _tool_prepare_images(ws, enabled=images_enabled, log=log),
-            _tool_write_page(ws),
-            _tool_read_page(ws),
-            _tool_edit_page(ws),
-            _tool_check_page(ws, bridge),
-            _tool_check_all(ws, bridge),
-            _tool_measure_render(ws),
-        ]
     return {tool.name: tool for tool in tools}

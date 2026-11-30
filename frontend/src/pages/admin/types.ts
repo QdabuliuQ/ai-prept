@@ -69,8 +69,6 @@ export type GenerateJob = {
   engine?: "pipeline" | "agent";
   /** Agent 引擎的验收状态：accepted | soft-pass | partial | failed */
   engineStatus?: string;
-  /** agent：true=规划 + 逐页 SVG；false=仅接管规划 */
-  agentFull?: boolean | null;
   /** agent：单包最大步数 */
   agentMaxSteps?: number | null;
   /** agent：只导出 PPTX，不建 HTML 模板包（当前阶段默认开） */

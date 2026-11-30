@@ -124,11 +124,11 @@ class FakeBridge(SkillBridge):
 
 @pytest.fixture()
 def ws(tmp_path: Path) -> Workspace:
-    return Workspace.create(tmp_path / "run", style="dark-tech", pages=3, mode="full")
+    return Workspace.create(tmp_path / "run", style="dark-tech", pages=3)
 
 
 # ---------------------------------------------------------------------------
-# plan 模式验收
+# 规划契约验收（整册验收的第一步）
 # ---------------------------------------------------------------------------
 
 
@@ -164,7 +164,7 @@ def test_plan_stage_without_plan_reports_clearly(ws: Workspace) -> None:
 
 
 # ---------------------------------------------------------------------------
-# full 模式验收
+# 整册验收
 # ---------------------------------------------------------------------------
 
 

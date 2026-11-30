@@ -59,11 +59,9 @@ export function GeneratePanel({
   const [prompt, setPrompt] = useState("");
   const [count, setCount] = useState(1);
   const [pages, setPages] = useState(7);
-  /** pipeline=硬编排流水线（历史行为）；agent=Agent Loop（只出 PPTX） */
+  /** pipeline=硬编排流水线（历史行为）；agent=Agent Loop（规划 + 逐页 SVG，只出 PPTX） */
   const [engine, setEngine] = useState<"pipeline" | "agent">("pipeline");
-  /** agent 接管范围：false=只接管规划，true=规划 + 逐页 SVG */
-  const [agentFull, setAgentFull] = useState(false);
-  const [agentMaxSteps, setAgentMaxSteps] = useState(40);
+  const [agentMaxSteps, setAgentMaxSteps] = useState(60);
   const [mock, setMock] = useState(false);
   const [skipImage, setSkipImage] = useState(false);
   const [paletteRefine, setPaletteRefine] = useState(false);
@@ -436,7 +434,6 @@ export function GeneratePanel({
           imageProvider,
           imageModel,
           engine,
-          agentFull: engine === "agent" ? agentFull : undefined,
           agentMaxSteps: engine === "agent" ? agentMaxSteps : undefined,
           // 当前阶段：Agent 线路只产出 PPTX，不建 HTML 模板包
           packageOnly: engine === "agent" ? true : undefined,
@@ -451,10 +448,7 @@ export function GeneratePanel({
             .filter(Boolean)
             .join(" · ") || "每包重随"
         : nextIntent || nextStyle;
-      const engineLabel =
-        engine === "agent"
-          ? `Agent Loop${agentFull ? " · 完整接管" : " · 仅规划"}`
-          : "PPT Master";
+      const engineLabel = engine === "agent" ? "Agent Loop" : "PPT Master";
       toast.success(
         `已启动 ${engineLabel} ×${n}（${pageCount} 页/包 · ${styleLabel} · ${
           engine === "agent" ? "PPTX" : "SVG"
@@ -569,33 +563,8 @@ export function GeneratePanel({
                 </Alert>
                 <div className="flex flex-wrap items-start gap-6">
                   <Field
-                    label="Agent 接管范围"
-                    extra={
-                      agentFull
-                        ? "完整：规划 + 逐页 SVG 都由 Agent 写，页数可在 3–12 浮动"
-                        : "仅规划：Agent 只写页表，SVG/样式/导出仍归 PPT Master"
-                    }
-                  >
-                    <div className="flex items-center gap-2">
-                      <Switch
-                        checked={agentFull}
-                        onCheckedChange={(next) => {
-                          setAgentFull(next);
-                          // 完整接管要逐页写 SVG + 反复质检，实测 4 页用掉 43 步；
-                          // 仍是默认 40 时跟着抬高，手填过的值不动。
-                          if (next && agentMaxSteps === 40) setAgentMaxSteps(60);
-                          else if (!next && agentMaxSteps === 60)
-                            setAgentMaxSteps(40);
-                        }}
-                      />
-                      <span className="text-sm text-muted-foreground">
-                        {agentFull ? "完整生成" : "仅规划"}
-                      </span>
-                    </div>
-                  </Field>
-                  <Field
                     label="最大步数"
-                    extra="单包 Loop 步数上限（4–80，仅规划默认 40 / 完整生成默认 60）；到顶降级交付，不抛错"
+                    extra="单包 Loop 步数上限（4–80，默认 60）；到顶降级交付，不抛错"
                   >
                     <Input
                       type="number"
@@ -606,7 +575,7 @@ export function GeneratePanel({
                         setAgentMaxSteps(
                           Math.min(
                             80,
-                            Math.max(4, Number(e.target.value) || 40),
+                            Math.max(4, Number(e.target.value) || 60),
                           ),
                         )
                       }
@@ -1090,9 +1059,8 @@ export function GeneratePanel({
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge className={toneBadge.violet}>Agent Loop</Badge>
                     <span className="text-sm text-muted-foreground">
-                      {lastJob.agentFull ? "完整生成" : "仅规划"}
                       {lastJob.agentMaxSteps
-                        ? ` · 步数上限 ${lastJob.agentMaxSteps}`
+                        ? `步数上限 ${lastJob.agentMaxSteps}`
                         : ""}
                       {lastJob.packageOnly ? " · 只出 PPTX" : ""}
                       {lastJob.engineStatus

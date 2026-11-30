@@ -35,3 +35,12 @@ dist
 .env.local
 .env.*.local
 .agent-runs/
+
+# Local dev runtime (DSH setup): npm/pip caches + in-repo Postgres data dir
+.npm-cache/
+.pip-cache/
+.pgdata/
+.pgdata-logs/
+
+# dev-stack run dir (pid/log)
+.dev-run/

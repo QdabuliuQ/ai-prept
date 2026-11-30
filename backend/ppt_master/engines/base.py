@@ -63,8 +63,8 @@ class Budget:
 class GenerateSpec:
     """一次模板生成任务的不可变输入。
 
-    ``pages`` 是目标页数。Agent 引擎可以在 ``allow_page_reshuffle`` 为真时
-    围绕它上下浮动（这是它相对流水线的核心自由度之一），流水线则严格要求相等。
+    ``pages`` 是目标页数。Agent 引擎围绕它上下浮动（这是它相对流水线的核心
+    自由度之一：可拆页/插页/删页），流水线则严格要求相等。
     """
 
     prompt: str
@@ -81,7 +81,6 @@ class GenerateSpec:
     out_root: Path | None = None
     template_id: str | None = None
     # Agent 专用自由度开关；流水线引擎忽略
-    allow_page_reshuffle: bool = False
     allow_style_author: bool = False
     # True = 只导出 PPTX，不建 HTML 模板包（不写 template.json、不进浏览器转换队列）。
     # 后台「Agent Loop 生成方式」当前阶段只做到 PPTX，转 HTML 暂不接入。
